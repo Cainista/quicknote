@@ -1,270 +1,248 @@
 #!/usr/bin/env python3
 # QUICKNOTE - CLI para notas rápidas, archivado, renumeración y búsqueda
-
-from __future__ import annotations
+# Autor: ChatGPT
+# Fecha: 2025-12-04
+ 
+# ======================================================
+# IMPORTS
+# ======================================================
 import argparse
 import json
-import os
-import sys
-import tempfile
-import uuid
-from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
-from getpass import getpass
+from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
 
-# Opcional: cifrado
-try:
-    from cryptography.fernet import Fernet
-    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-    from cryptography.hazmat.primitives import hashes
-    import base64
-    CRYPTO_AVAILABLE = True
-except:
-    CRYPTO_AVAILABLE = False
+# ======================================================
+# STORAGE (sistema híbrido)
+# ======================================================
+PWD = Path.cwd()
+HOME = Path.home()
 
-# Lock de archivo
-try:
-    from filelock import FileLock
-    FILELOCK_AVAILABLE = True
-except:
-    FILELOCK_AVAILABLE = False
+PWD_NOTES = PWD / "apuntes.json"
+HOME_NOTES = HOME / "apuntes.json"
 
-DATA_DIR = Path("data")
-DATA_DIR.mkdir(exist_ok=True)
+if PWD_NOTES.exists():
+    NOTES_FILE = PWD_NOTES
+else:
+    NOTES_FILE = HOME_NOTES
 
-NOTES_FILE = DATA_DIR / "apuntes.json"
-ARCHIVE_FILE = DATA_DIR / "archive.json"
+# ======================================================
+# DATA I/O
+# ======================================================
+def load_notes():
+    if NOTES_FILE.exists():
+        try:
+            return json.loads(NOTES_FILE.read_text(encoding="utf-8"))
+        except:
+            return []
+    return []
 
-LOCK_SUFFIX = ".lock"
-BACKUP_SUFFIX = ".bak"
-ENC = "utf-8"
+def save_notes(notes):
+    NOTES_FILE.write_text(json.dumps(notes, indent=2, ensure_ascii=False), encoding="utf-8")
 
+# ======================================================
+# OPERACIONES
+# ======================================================
+def add_note(text, tags):
+    tags = [t.lower() for t in tags]
+    notes = load_notes()
+    next_id = (max([n["id"] for n in notes]) + 1) if notes else 1
 
-# ----------------------------
-# Modelo de dato
-# ----------------------------
-@dataclass
-class Note:
-    id: str
-    seq: int
-    timestamp: str
-    tags: List[str]
-    text: str
+    notes.append({
+        "id": next_id,
+        "text": text,
+        "tags": tags,
+        "date": datetime.now().isoformat(timespec="seconds")
+    })
+    save_notes(notes)
+    print(f"Nota agregada (ID {next_id}) ✔️")
 
-def now_iso():
-    return datetime.now(timezone.utc).astimezone().isoformat()
+def list_notes(full):
+    notes = load_notes()
+    if not notes:
+        print("No hay notas.")
+        return
 
-
-# ----------------------------
-# Utilidades de escritura
-# ----------------------------
-def atomic_write(path: Path, data: bytes):
-    d = path.parent
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp_note_", dir=str(d))
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-    try: os.chmod(path, 0o600)
-    except: pass
-
-
-def acquire_lock(path: Path):
-    if FILELOCK_AVAILABLE:
-        return FileLock(str(path))
-    class Dummy:
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
-    return Dummy()
-
-
-# ----------------------------
-# Carga y guardado
-# ----------------------------
-def load_notes(path: Path) -> List[Note]:
-    if not path.exists():
-        return []
-    lockfile = path.with_suffix(path.suffix + LOCK_SUFFIX)
-    with acquire_lock(lockfile):
-        raw = path.read_bytes()
-    arr = json.loads(raw.decode(ENC))
-    return [Note(**x) for x in arr]
-
-
-def save_notes(path: Path, notes: List[Note]):
-    raw = json.dumps([asdict(n) for n in notes], indent=2, ensure_ascii=False).encode(ENC)
-    lockfile = path.with_suffix(path.suffix + LOCK_SUFFIX)
-    with acquire_lock(lockfile):
-        if path.exists():
-            try:
-                path.replace(path.with_suffix(path.suffix + BACKUP_SUFFIX))
-            except:
-                pass
-        atomic_write(path, raw)
-
-
-# ----------------------------
-# Comandos
-# ----------------------------
-def cmd_add(args):
-    notes = load_notes(NOTES_FILE)
-    seq = (max([n.seq for n in notes]) + 1) if notes else 1
-
-    note = Note(
-        id=str(uuid.uuid4()),
-        seq=seq,
-        timestamp=now_iso(),
-        tags=[t.lower() for t in (args.tags or [])],   # 🔥 tags siempre minúsculas
-        text=args.text.strip(),
-    )
-
-    notes.append(note)
-    save_notes(NOTES_FILE, notes)
-    print(f"👍 Nota #{note.seq} guardada → {note.text}")
-
-
-def cmd_list(args):
-    notes = load_notes(NOTES_FILE)
     for n in notes:
-        print("-" * 40)
-        print(f"#{n.seq}")
-        print(f"Fecha: {n.timestamp}")
-        print(f"Tags: {', '.join(n.tags)}")
-        print(f"{n.text}")
-    print(f"\nTotal: {len(notes)} notas")
+        print("---")
+        if full:
+            print(f"ID: {n['id']}")
+            print(f"Fecha: {n['date']}")
+            print(f"Tags: {' '.join('#'+t for t in n['tags'])}")
+            print("Texto:")
+            print(n["text"])
+        else:
+            print(" ".join("#"+t for t in n["tags"]))
+            print(n["text"])
 
+def delete_note(nid):
+    notes = load_notes()
+    new_list = [n for n in notes if n["id"] != nid]
+    if len(new_list) == len(notes):
+        print("ID no encontrado.")
+        return
+    save_notes(new_list)
+    print(f"Nota {nid} eliminada ✔️")
 
-def cmd_delete(args):
-    notes = load_notes(NOTES_FILE)
-    found = [n for n in notes if n.seq == args.seq]
+def edit_note(nid, text):
+    notes = load_notes()
+    found = False
+    for n in notes:
+        if n["id"] == nid:
+            n["text"] = text
+            found = True
     if not found:
-        print(f"No existe nota #{args.seq}")
+        print("ID no encontrado.")
         return
-    notes = [n for n in notes if n.seq != args.seq]
-    save_notes(NOTES_FILE, notes)
-    print(f"🗑️ Nota #{args.seq} eliminada definitivamente.")
+    save_notes(notes)
+    print(f"Nota {nid} editada ✔️")
 
-
-def cmd_archive(args):
-    notes = load_notes(NOTES_FILE)
-    archive = load_notes(ARCHIVE_FILE)
-
-    target = args.seq
-    match = [n for n in notes if n.seq == target]
-    if not match:
-        print(f"No existe nota #{target}")
-        return
-
-    note = match[0]
-
-    # mover
-    notes = [n for n in notes if n.seq != target]
-    archive.append(note)
-
-    save_notes(NOTES_FILE, notes)
-    save_notes(ARCHIVE_FILE, archive)
-
-    print(f"📦 Nota #{target} archivada.")
-
-
-def cmd_search(args):
-    notes = load_notes(NOTES_FILE)
-    q = args.text.lower()
-    results = [n for n in notes if q in n.text.lower()]
-    if not results:
+def search_text(q):
+    q = q.lower()
+    notes = load_notes()
+    found = 0
+    for n in notes:
+        if q in n["text"].lower():
+            print("---")
+            print(" ".join("#"+t for t in n["tags"]))
+            print(n["text"])
+            found += 1
+    if found == 0:
         print("No se encontraron coincidencias.")
-        return
-    for n in results:
-        print(f"#{n.seq} → {n.text}")
 
+def search_tag(tag):
+    tag = tag.lower()
+    notes = load_notes()
+    found = 0
+    for n in notes:
+        if tag in n["tags"]:
+            print("---")
+            print(" ".join("#"+t for t in n["tags"]))
+            print(n["text"])
+            found += 1
+    if found == 0:
+        print("No hay notas con ese tag.")
 
-def cmd_tag(args):
-    notes = load_notes(NOTES_FILE)
-    tag = args.tag.lower()
-    results = [n for n in notes if tag in n.tags]
-    if not results:
-        print(f"No hay notas con el tag '{tag}'")
-        return
-    for n in results:
-        print(f"#{n.seq} [{','.join(n.tags)}] {n.text}")
+def renum():
+    notes = load_notes()
+    for idx, n in enumerate(notes, start=1):
+        n["id"] = idx
+    save_notes(notes)
+    print("Notas renumeradas ✔️")
 
+# ======================================================
+# HELP TEXT
+# ======================================================
+HELP_TEXT = """
+QuickNote – comandos disponibles:
 
-def cmd_renum(args):
-    notes = load_notes(NOTES_FILE)
-    notes_sorted = sorted(notes, key=lambda n: n.timestamp)
+  add TEXT         Agrega una nota
+  list [--full]    Lista notas
+  delete ID        Borra una nota
+  edit ID TEXT     Edita una nota
+  search TEXT      Busca por texto
+  tag TAG          Filtra por tag
+  renum            Renumera IDs
+  help             Muestra esta ayuda
 
-    for i, n in enumerate(notes_sorted, start=1):
-        n.seq = i
+Auto-add:
+  qn.py -t tag "texto"
+"""
 
-    save_notes(NOTES_FILE, notes_sorted)
-    print("🔢 Renumeración completa.")
-
-
-# ----------------------------
-# Parser
-# ----------------------------
-def build():
-    p = argparse.ArgumentParser(description="QuickNote CLI")
-    sub = p.add_subparsers(dest="cmd")
-
-    # add
-    a = sub.add_parser("add")
-    a.add_argument("-t", "--tag", dest="tags", action="append")
-    a.add_argument("text")
-    a.set_defaults(func=cmd_add)
-
-    # list
-    l = sub.add_parser("list")
-    l.set_defaults(func=cmd_list)
-
-    # delete
-    d = sub.add_parser("delete")
-    d.add_argument("seq", type=int)
-    d.set_defaults(func=cmd_delete)
-
-    # archive
-    ar = sub.add_parser("archive")
-    ar.add_argument("seq", type=int)
-    ar.set_defaults(func=cmd_archive)
-
-    # search
-    s = sub.add_parser("search")
-    s.add_argument("text")
-    s.set_defaults(func=cmd_search)
-
-    # tag
-    tg = sub.add_parser("tag")
-    tg.add_argument("tag")
-    tg.set_defaults(func=cmd_tag)
-
-    # renum
-    r = sub.add_parser("renum")
-    r.set_defaults(func=cmd_renum)
-
-    return p
-
-
+# ======================================================
+# PARSER TOTALMENTE ESTABLE
+# ======================================================
 def main():
-    parser = build()
+    import sys
 
-    # comportamiento por defecto → add
-    if len(sys.argv) == 1:
-        print("Modo rápido: escribe tu nota:")
-        text = input("> ").strip()
-        sys.argv = [sys.argv[0], "add", text]
+    COMMANDS = {"add","list","delete","edit","search","tag","renum","help"}
 
-    args = parser.parse_args()
+    # ---------- 1) PARSER MAESTRO ----------
+    master = argparse.ArgumentParser(add_help=False)
+    master.add_argument("-t", "--tag", action="append", default=[])
+    master.add_argument("rest", nargs="*")
+    args, _ = master.parse_known_args()
 
-    if not hasattr(args, "func"):
-        parser.print_help()
-        sys.exit(0)
+    tags = args.tag
+    rest = args.rest
 
-    args.func(args)
+    COMMANDS = {"add","list","delete","edit","search","tag","renum","help"}
 
+    # Caso 1 — auto-add:
+    #   qn.py -t work "hola mundo"
+    #   qn.py "nota sin tags"
+    # Se activa si NO hay comando válido en rest[0]
+    if rest and rest[0] not in COMMANDS:
+        text = " ".join(rest)
+        add_note(text, tags)
+        return
+
+    # Caso 2 — sí hay comando → lo pasamos a subparser
+    parts = rest
+
+
+    # ---------- 2) SUBPARSERS AISLADOS ----------
+    parser = argparse.ArgumentParser()
+    subs = parser.add_subparsers(dest="cmd")
+
+    p_add = subs.add_parser("add")
+    p_add.add_argument("text")
+    p_add.add_argument("-t","--tag", action="append", default=[])
+
+    p_list = subs.add_parser("list")
+    p_list.add_argument("--full", action="store_true")
+
+    p_del = subs.add_parser("delete")
+    p_del.add_argument("id", type=int)
+
+    p_edit = subs.add_parser("edit")
+    p_edit.add_argument("id", type=int)
+    p_edit.add_argument("text")
+
+    p_search = subs.add_parser("search")
+    p_search.add_argument("text")
+
+    p_tag = subs.add_parser("tag")
+    p_tag.add_argument("tag")
+
+    subs.add_parser("renum")
+    subs.add_parser("help")
+
+    parsed = parser.parse_args(parts)
+
+    # ---------- 3) DISPATCH ----------
+    if parsed.cmd == "help":
+        print(HELP_TEXT)
+        return
+
+    if parsed.cmd == "add":
+        add_note(parsed.text, tags + parsed.tag)
+        return
+
+    if parsed.cmd == "list":
+        list_notes(parsed.full)
+        return
+
+    if parsed.cmd == "delete":
+        delete_note(parsed.id)
+        return
+
+    if parsed.cmd == "edit":
+        edit_note(parsed.id, parsed.text)
+        return
+
+    if parsed.cmd == "search":
+        search_text(parsed.text)
+        return
+
+    if parsed.cmd == "tag":
+        search_tag(parsed.tag)
+        return
+
+    if parsed.cmd == "renum":
+        renum()
+        return
 
 if __name__ == "__main__":
     main()
+
+
