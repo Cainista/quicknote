@@ -1,0 +1,24 @@
+# Mis configuraciones personales
+tmp/
+priv/
+*.log
+
+# Archivos de notas
+apuntes.json
+archive.json
+data/
+
+# Python cache
+*.pyc
+__pycache__/
+
+# Backups y locks
+*.bak
+*.lock
+
+# Virtual environments
+venv/
+.venv/
+
+# Entornos / secretos
+.env
