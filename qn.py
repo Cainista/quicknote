@@ -157,10 +157,21 @@ def main():
     COMMANDS = {"add","list","delete","edit","search","tag","renum","help"}
 
     # ---------- 1) PARSER MAESTRO ----------
+    
+    print("DEBUG argv (raw):", sys.argv)    ########## DEBUG ##########
+
     master = argparse.ArgumentParser(add_help=False)
     master.add_argument("-t", "--tag", action="append", default=[])
     master.add_argument("rest", nargs="*")
     args, _ = master.parse_known_args()
+
+    ########## DEBUG ##########
+    args, remaining = master.parse_known_args()
+    print("DEBUG master args:", args)
+    print("DEBUG master remaining:", remaining)
+    ########## DEBUG ##########
+    
+
 
     tags = args.tag
     rest = args.rest
@@ -176,8 +187,25 @@ def main():
         add_note(text, tags)
         return
 
-    # Caso 2 — sí hay comando → lo pasamos a subparser
-    parts = rest
+    # MODIFICACION: separar rest en cmd y args_for_cmd
+    # Caso 2 — sí hay comando → separar el comando y sus argumentos
+    if rest:
+        cmd = rest[0]
+        args_for_cmd = rest[1:]
+    else:
+        cmd = None
+        args_for_cmd = []
+
+    ################################################
+    # DEBUGGING INFO
+    import sys, traceback
+    # debug: estado antes de parsear
+    print("DEBUG pre-parse:")
+    print(f"  sys.argv     = {sys.argv!r}")
+    print(f"  rest         = {rest!r}")
+    print(f"  cmd          = {cmd!r}")
+    print(f"  args_for_cmd = {args_for_cmd!r}")
+    print("-" * 60)
 
 
     # ---------- 2) SUBPARSERS AISLADOS ----------
@@ -207,7 +235,35 @@ def main():
     subs.add_parser("renum")
     subs.add_parser("help")
 
-    parsed = parser.parse_args(parts)
+    ################################################
+    # DEBUGGING INFO
+    #    parsed = parser.parse_args(parts)
+    try:
+        parsed = parser.parse_args([cmd] + args_for_cmd)
+        print("DEBUG to subparser:", [cmd] + args_for_cmd)  ########## DEBUG ##########
+
+    except SystemExit as e:
+        # argparse llama a sys.exit() en errores -> SystemExit
+        print("DEBUG: argparse called SystemExit (likely a usage/error).")
+        print(f"  SystemExit.code = {e.code!r}")
+        # mostrar stack y lo que se intentó parsear
+        import traceback
+        traceback.print_stack()
+        print("DEBUG attempted args passed to parser:", [cmd] + args_for_cmd)
+        # re-raise si quieres que el programa termine igual, o return para continuar
+        raise
+    except Exception as e:
+        print("DEBUG: parse_args raised exception:", repr(e))
+        import traceback
+        traceback.print_exc()
+        raise
+
+    # debug: parse succeeded
+    print("DEBUG post-parse:")
+    print(f"  parsed Namespace = {parsed!r}")
+    print(f"  parsed as dict   = {vars(parsed)!r}")
+    print("-" * 60)
+
 
     # ---------- 3) DISPATCH ----------
     if parsed.cmd == "help":
